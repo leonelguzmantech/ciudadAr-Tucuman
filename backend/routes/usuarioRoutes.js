@@ -357,6 +357,7 @@ router.post('/', async (req, res) => {
       delete cambios.municipioNombre;
       delete cambios.municipioPendiente;
     }
+    if (existente) limpiarSoporteSiResuelto(existente, cambios);
     const actualizacion = { $setOnInsert: { email, proveedor } };
     if (Object.keys(cambios).length) actualizacion.$set = cambios;
     const usuario = await Usuario.findOneAndUpdate(
@@ -466,6 +467,8 @@ router.patch('/me', async (req, res) => {
       }
     }
 
+    limpiarSoporteSiResuelto(existente, cambios);
+
     const usuario = await Usuario.findOneAndUpdate(
       { email },
       { $set: cambios },
@@ -519,6 +522,7 @@ router.post(
         contentType: dorso.mimetype,
       };
       usuario.dniFotosAt = new Date();
+      limpiarSoporteSiResuelto(usuario);
       await usuario.save();
       res.json({
         message: 'Fotos del DNI guardadas',
@@ -768,41 +772,98 @@ const SOPORTE_CAMPOS = {
 
 const etiquetaSoporteCampo = (campo) => SOPORTE_CAMPOS[campo] || 'identidad';
 
-/** Libera solo el campo pedido (o todo si no hay campo = pedidos viejos). */
+/** Libera solo el campo pedido (o todo si no hay campo = pedidos viejos).
+ * Usa updateOne atómico: save() a veces no persistía strings vacíos / unsets. */
 const liberarCampoIdentidad = async (usuario, campo) => {
   const email = usuario.email;
-  const unset = {};
+  const $set = {};
+  const $unset = {};
+
   if (!campo) {
-    usuario.nombre = '';
-    usuario.dni = '';
-    usuario.dniFotoFrente = undefined;
-    usuario.dniFotoDorso = undefined;
-    usuario.dniFotosAt = null;
-    usuario.municipioTenantId = null;
-    usuario.municipioNombre = '';
-    usuario.municipioPendiente = false;
-    unset.dniFotoFrente = 1;
-    unset.dniFotoDorso = 1;
-    unset.municipioTenantId = 1;
+    $set.nombre = '';
+    $set.dni = '';
+    $set.dniFotosAt = null;
+    $set.municipioNombre = '';
+    $set.municipioPendiente = false;
+    $unset.dniFotoFrente = 1;
+    $unset.dniFotoDorso = 1;
+    $unset.municipioTenantId = 1;
   } else if (campo === 'nombre') {
-    usuario.nombre = '';
+    $set.nombre = '';
   } else if (campo === 'dni') {
-    usuario.dni = '';
+    $set.dni = '';
   } else if (campo === 'fotos') {
-    usuario.dniFotoFrente = undefined;
-    usuario.dniFotoDorso = undefined;
-    usuario.dniFotosAt = null;
-    unset.dniFotoFrente = 1;
-    unset.dniFotoDorso = 1;
+    $set.dniFotosAt = null;
+    $unset.dniFotoFrente = 1;
+    $unset.dniFotoDorso = 1;
   } else if (campo === 'municipio') {
-    usuario.municipioTenantId = null;
-    usuario.municipioNombre = '';
-    usuario.municipioPendiente = false;
-    unset.municipioTenantId = 1;
+    $set.municipioNombre = '';
+    $set.municipioPendiente = false;
+    $unset.municipioTenantId = 1;
+  } else {
+    return;
   }
-  await usuario.save();
-  if (Object.keys(unset).length) {
-    await Usuario.updateOne({ email }, { $unset: unset });
+
+  const update = {};
+  if (Object.keys($set).length) update.$set = $set;
+  if (Object.keys($unset).length) update.$unset = $unset;
+  await Usuario.updateOne({ email }, update);
+
+  // Mantener el doc en memoria alineado con BD
+  Object.keys($set).forEach((k) => { usuario[k] = $set[k]; });
+  Object.keys($unset).forEach((k) => { usuario[k] = undefined; });
+  if ($unset.municipioTenantId) usuario.municipioTenantId = null;
+  if ($unset.dniFotoFrente) usuario.dniFotoFrente = undefined;
+  if ($unset.dniFotoDorso) usuario.dniFotoDorso = undefined;
+};
+
+/** Verifica en BD que el campo quedó realmente liberado. */
+const verificarCampoLiberado = async (email, campo) => {
+  const u = await Usuario.findOne({ email })
+    .select('nombre dni dniFotoFrente dniFotoDorso dniFotosAt municipioTenantId municipioPendiente municipioNombre')
+    .lean();
+  if (!u) return false;
+  if (!campo || campo === 'nombre') {
+    if (u.nombre) return false;
+  }
+  if (!campo || campo === 'dni') {
+    if (u.dni) return false;
+  }
+  if (!campo || campo === 'fotos') {
+    if (tieneFotoDni(u.dniFotoFrente) || tieneFotoDni(u.dniFotoDorso) || u.dniFotosAt) return false;
+  }
+  if (!campo || campo === 'municipio') {
+    if (u.municipioTenantId || u.municipioPendiente) return false;
+  }
+  return true;
+};
+
+/** Si el vecino ya volvió a cargar el dato liberado, limpia el estado de soporte. */
+const limpiarSoporteSiResuelto = (usuario, cambios = null) => {
+  if (!usuario || usuario.soporteEstado !== 'reseteado') return;
+  const campo = usuario.soporteCampo || '';
+  const nombre = cambios?.nombre !== undefined ? cambios.nombre : usuario.nombre;
+  const dni = cambios?.dni !== undefined ? cambios.dni : usuario.dni;
+  const munId = cambios?.municipioTenantId !== undefined ? cambios.municipioTenantId : usuario.municipioTenantId;
+  const munPend = cambios?.municipioPendiente !== undefined ? cambios.municipioPendiente : usuario.municipioPendiente;
+  const fotosOk = tieneFotoDni(usuario.dniFotoFrente) && tieneFotoDni(usuario.dniFotoDorso);
+
+  const ok = (
+    (campo === 'nombre' && !!nombre)
+    || (campo === 'dni' && !!dni)
+    || (campo === 'fotos' && fotosOk)
+    || (campo === 'municipio' && !!(munId || munPend))
+    || (!campo && !!nombre && !!dni && fotosOk && !!(munId || munPend))
+  );
+  if (!ok) return;
+  if (cambios) {
+    cambios.soporteEstado = '';
+    cambios.soporteMensaje = '';
+    cambios.soporteNotaAdmin = '';
+  } else {
+    usuario.soporteEstado = '';
+    usuario.soporteMensaje = '';
+    usuario.soporteNotaAdmin = '';
   }
 };
 
@@ -977,19 +1038,35 @@ router.post('/admin/soporte/:email/resetear', requireAdmin, async (req, res) => 
     const tenantNotif = usuario.soporteTenantId || usuario.municipioTenantId || null;
 
     await liberarCampoIdentidad(usuario, campoFinal || null);
-    // liberarCampoIdentidad ya hizo save; recargar para setear estado soporte
-    const actualizado = await Usuario.findOne({ email });
-    actualizado.soporteEstado = 'reseteado';
-    actualizado.soporteResueltoAt = new Date();
-    actualizado.soporteResueltoPor = req.requester;
-    actualizado.soporteNotaAdmin = nota
+
+    const liberadoOk = await verificarCampoLiberado(email, campoFinal || null);
+    if (!liberadoOk) {
+      // Reintento forzado por si el primer update falló parcialmente
+      await liberarCampoIdentidad(usuario, campoFinal || null);
+      const ok2 = await verificarCampoLiberado(email, campoFinal || null);
+      if (!ok2) {
+        return res.status(500).json({
+          message: `No se pudo liberar ${etiqueta}. Intentá de nuevo.`,
+        });
+      }
+    }
+
+    const notaFinal = nota
       || `Se liberó tu ${etiqueta}. Volvé a entrar y cargalo de nuevo.`;
-    await actualizado.save();
+    await Usuario.updateOne({ email }, {
+      $set: {
+        soporteEstado: 'reseteado',
+        soporteCampo: campoFinal || usuario.soporteCampo || '',
+        soporteResueltoAt: new Date(),
+        soporteResueltoPor: req.requester,
+        soporteNotaAdmin: notaFinal,
+      },
+    });
 
     await crearNotificacion({
       userId: email,
       tipo: 'soporte',
-      mensaje: actualizado.soporteNotaAdmin,
+      mensaje: notaFinal,
       tenantId: tenantNotif,
     });
 
@@ -998,6 +1075,7 @@ router.post('/admin/soporte/:email/resetear', requireAdmin, async (req, res) => 
       email,
       soporteEstado: 'reseteado',
       soporteCampo: campoFinal || '',
+      campoLiberado: true,
     });
   } catch (error) {
     res.status(400).json({ message: error.message });
@@ -1234,22 +1312,37 @@ router.post('/admin/usuarios/:email/resetear-identidad', requireAdmin, async (re
     const tenantNotif = usuario.municipioTenantId || usuario.soporteTenantId || null;
 
     await liberarCampoIdentidad(usuario, campo);
-    const actualizado = await Usuario.findOne({ email });
-    actualizado.soporteEstado = 'reseteado';
-    actualizado.soporteCampo = campo;
-    actualizado.soporteResueltoAt = new Date();
-    actualizado.soporteResueltoPor = req.requester;
-    actualizado.soporteNotaAdmin = nota || `Se liberó tu ${etiqueta}. Volvé a entrar y cargalo de nuevo.`;
-    await actualizado.save();
+
+    const liberadoOk = await verificarCampoLiberado(email, campo);
+    if (!liberadoOk) {
+      await liberarCampoIdentidad(usuario, campo);
+      const ok2 = await verificarCampoLiberado(email, campo);
+      if (!ok2) {
+        return res.status(500).json({
+          message: `No se pudo liberar ${etiqueta}. Intentá de nuevo.`,
+        });
+      }
+    }
+
+    const notaFinal = nota || `Se liberó tu ${etiqueta}. Volvé a entrar y cargalo de nuevo.`;
+    await Usuario.updateOne({ email }, {
+      $set: {
+        soporteEstado: 'reseteado',
+        soporteCampo: campo,
+        soporteResueltoAt: new Date(),
+        soporteResueltoPor: req.requester,
+        soporteNotaAdmin: notaFinal,
+      },
+    });
 
     await crearNotificacion({
       userId: email,
       tipo: 'soporte',
-      mensaje: actualizado.soporteNotaAdmin,
+      mensaje: notaFinal,
       tenantId: tenantNotif,
     });
 
-    res.json({ ok: true, email, soporteEstado: 'reseteado', soporteCampo: campo });
+    res.json({ ok: true, email, soporteEstado: 'reseteado', soporteCampo: campo, campoLiberado: true });
   } catch (error) {
     res.status(400).json({ message: error.message });
   }

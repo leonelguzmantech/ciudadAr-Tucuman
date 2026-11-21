@@ -39,6 +39,7 @@ const SuperEstadisticasPanel = ({
   const [cargandoRanking, setCargandoRanking] = useState(true);
   const [errorRanking, setErrorRanking] = useState('');
   const [orden, setOrden] = useState('carga'); // carga | porAprobar | demora
+  const [verMasRanking, setVerMasRanking] = useState(false);
   const [usuariosDash, setUsuariosDash] = useState(null);
   const [cargandoUsuarios, setCargandoUsuarios] = useState(true);
   const [errorUsuarios, setErrorUsuarios] = useState('');
@@ -350,64 +351,77 @@ const SuperEstadisticasPanel = ({
         ) : rankingOrdenado.length === 0 ? (
           <p className="admin-dash-vacio">No hay municipios para comparar.</p>
         ) : (
-          <div className="estadisticas-tabla-wrap">
-            <table className="estadisticas-tabla super-ranking-tabla">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Municipio</th>
-                  <th>Por aprobar</th>
-                  <th>Abiertos</th>
-                  <th>Carga</th>
-                  <th>Resueltos ({diasRanking}d)</th>
-                  <th>Demora media</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {rankingOrdenado.map((row, idx) => (
-                  <tr key={row.id} className={row.sinAdmin ? 'super-ranking-fila-alerta' : ''}>
-                    <td>{idx + 1}</td>
-                    <td>
-                      <strong>{row.name}</strong>
-                      <div className="super-meta">
-                        {row.typeLabel}
-                        {row.sinAdmin ? ' · sin admin' : ` · ${row.adminCount} admin`}
-                      </div>
-                    </td>
-                    <td>{row.porAprobar || 0}</td>
-                    <td>{row.abiertos || 0}</td>
-                    <td><strong>{row.carga || 0}</strong></td>
-                    <td>{row.resueltos || 0}</td>
-                    <td>{fmtDemora(row.demoraMediaHoras)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="admin-dash-btn"
-                        onClick={() => onOperarCasos && onOperarCasos({
-                          seccion: row.porAprobar > 0 ? 'por_aprobar' : 'reportes',
-                          estado: 'pendiente',
-                          tenantId: row.id,
-                        })}
-                      >
-                        Operar
-                      </button>
-                      {row.sinAdmin ? (
+          <>
+            <div className="estadisticas-tabla-wrap">
+              <table className="estadisticas-tabla super-ranking-tabla">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Municipio</th>
+                    <th>Por aprobar</th>
+                    <th>Abiertos</th>
+                    <th>Carga</th>
+                    <th>Resueltos ({diasRanking}d)</th>
+                    <th>Demora media</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(verMasRanking ? rankingOrdenado : rankingOrdenado.slice(0, 5)).map((row, idx) => (
+                    <tr key={row.id} className={row.sinAdmin ? 'super-ranking-fila-alerta' : ''}>
+                      <td>{idx + 1}</td>
+                      <td>
+                        <strong>{row.name}</strong>
+                        <div className="super-meta">
+                          {row.typeLabel}
+                          {row.sinAdmin ? ' · sin admin' : ` · ${row.adminCount} admin`}
+                        </div>
+                      </td>
+                      <td>{row.porAprobar || 0}</td>
+                      <td>{row.abiertos || 0}</td>
+                      <td><strong>{row.carga || 0}</strong></td>
+                      <td>{row.resueltos || 0}</td>
+                      <td>{fmtDemora(row.demoraMediaHoras)}</td>
+                      <td>
                         <button
                           type="button"
-                          className="admin-dash-btn admin-dash-btn-primario"
-                          style={{ marginLeft: 6 }}
-                          onClick={() => onSumarAdmin && onSumarAdmin(row.id)}
+                          className="admin-dash-btn"
+                          onClick={() => onOperarCasos && onOperarCasos({
+                            seccion: row.porAprobar > 0 ? 'por_aprobar' : 'reportes',
+                            estado: 'pendiente',
+                            tenantId: row.id,
+                          })}
                         >
-                          Sumar admin
+                          Operar
                         </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                        {row.sinAdmin ? (
+                          <button
+                            type="button"
+                            className="admin-dash-btn admin-dash-btn-primario"
+                            style={{ marginLeft: 6 }}
+                            onClick={() => onSumarAdmin && onSumarAdmin(row.id)}
+                          >
+                            Sumar admin
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {rankingOrdenado.length > 5 && (
+              <div style={{ marginTop: '0.75rem' }}>
+                <button
+                  type="button"
+                  className="admin-dash-btn"
+                  onClick={() => setVerMasRanking((v) => !v)}
+                >
+                  {verMasRanking ? 'Ver menos' : 'Ver más'}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
 

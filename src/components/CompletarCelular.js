@@ -60,10 +60,17 @@ const CompletarCelular = ({ correo, nombre: nombreInicial, proveedor, onListo })
           if (data.nombre) {
             setNombre(data.nombre);
             setNombreFijo(true);
+          } else {
+            // Nombre liberado: no reusar displayName de Google/Firebase.
+            setNombre('');
+            setNombreFijo(false);
           }
           if (data.dni) {
             setDni(data.dni);
             setDniFijo(true);
+          } else {
+            setDni('');
+            setDniFijo(false);
           }
           if (data.telefono) {
             setCelular(data.telefono);
@@ -73,6 +80,9 @@ const CompletarCelular = ({ correo, nombre: nombreInicial, proveedor, onListo })
           if (data.municipioTenantId || data.municipioPendiente) {
             setMunicipioTenantId(data.municipioTenantId ? String(data.municipioTenantId) : '__pendiente__');
             setMunicipioFijo(true);
+          } else {
+            setMunicipioTenantId('');
+            setMunicipioFijo(false);
           }
           setFotosYaCargadas(!!data.dniFotosCargadas);
           setEsCompletarFaltante(!!(

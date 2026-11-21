@@ -959,7 +959,7 @@ const OperarioDashboard = ({ userId }) => {
               <h1>Cuadrilla</h1>
               <p>Atendés reparaciones urbanas: tomá el caso, pedí datos al vecino si hace falta y proponé el cierre. El admin confirma. Revisá Avisos si te escriben.</p>
               <section className="admin-dash-bloque">
-                <h2>Tu cola</h2>
+                <h2>Casos</h2>
                 <div className="admin-dash-stats admin-dash-stats-3">
                   <button type="button" onClick={() => { setFiltroEstado('pendiente'); setSeccion('casos'); }}>
                     <strong>{stats.pendientes || 0}</strong>

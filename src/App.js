@@ -237,7 +237,7 @@ function App() {
     pantalla = (
       <CompletarCelular
         correo={usuario.email}
-        nombre={usuario.displayName}
+        nombre=""
         proveedor={entroConGoogle ? 'google' : 'correo'}
         onListo={(datos) => {
           setTieneCelular(true);

@@ -102,8 +102,10 @@ const MiPerfil = ({
         const [meRes, authRes] = await Promise.all(peticiones);
         if (cancelado) return;
         const data = meRes.data || {};
-        setNombre(data.nombre || usuario?.displayName || '');
-        setNombreFijo(!esStaff && (!!data.nombreFijo || !!data.nombre));
+        // No rellenar con Firebase displayName: si se liberó el nombre en BD, debe quedar editable/vacío.
+        const nombreDb = data.nombre || '';
+        setNombre(nombreDb || (esStaff ? (usuario?.displayName || '') : ''));
+        setNombreFijo(!esStaff && !!nombreDb);
         setDni(data.dni || '');
         setDniFijo(!!data.dni);
         setCelular(data.telefono || '');
@@ -117,11 +119,14 @@ const MiPerfil = ({
         setMunicipioTenantId(data.municipioTenantId ? String(data.municipioTenantId) : '');
         setMunicipioNombre(data.municipioNombre || '');
         setMunicipioFijo(!esStaff && !!(data.municipioTenantId || data.municipioPendiente || data.municipioNombre));
+        if (!esStaff && !nombreDb && usuario?.displayName) {
+          updateProfile(usuario, { displayName: '' }).catch(() => {});
+        }
         if (esStaff && authRes?.data?.jurisdictions) {
           setJurisdicciones(authRes.data.jurisdictions || []);
         }
       } catch {
-        if (!cancelado) setNombre(usuario?.displayName || '');
+        if (!cancelado) setNombre(esStaff ? (usuario?.displayName || '') : '');
       } finally {
         if (!cancelado) setCargando(false);
       }
