@@ -264,6 +264,29 @@ router.get('/correo/:email', async (req, res) => {
   }
 });
 
+/**
+ * Antes de crear la cuenta en Firebase: ¿el DNI está libre?
+ * 200 = disponible · 409 = ya lo usa otra cuenta · 400 = formato inválido
+ */
+router.get('/dni-disponible/:dni', async (req, res) => {
+  try {
+    const dni = normalizarDni(req.params.dni);
+    if (!dniValido(dni)) {
+      return res.status(400).json({ message: 'El DNI debe tener 7 u 8 números' });
+    }
+    const email = normalizeUserId(req.query.email || '');
+    const filtro = { dni };
+    if (email && email !== 'anonimo') filtro.email = { $ne: email };
+    const usado = await Usuario.exists(filtro);
+    if (usado) {
+      return res.status(409).json({ message: 'Ese DNI ya está registrado en otra cuenta' });
+    }
+    res.json({ disponible: true });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
 router.post('/', async (req, res) => {
   try {
     const email = normalizeUserId(req.body.email);

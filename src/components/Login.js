@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import logoCiudad from '../assets/ciudadar-logo-circulo-estilo.jpg';
 import appFirebase from './credenciales';
+import SelectMunicipio from './SelectMunicipio';
 import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail } from 'firebase/auth';
 
 const celularValido = (valor) => {
@@ -25,7 +26,11 @@ const Login = () => {
   const [nombre, setNombre] = useState('');
   const [dni, setDni] = useState('');
   const [celular, setCelular] = useState('');
+  const [municipioTenantId, setMunicipioTenantId] = useState('');
+  const [municipios, setMunicipios] = useState([]);
   const [mensaje, setMensaje] = useState('');
+  // Error de un campo puntual: se muestra en rojo debajo de ese campo
+  const [errorCampo, setErrorCampo] = useState({ campo: '', texto: '' });
   const [mostrarRecupero, setMostrarRecupero] = useState(false);
   const [correoRecupero, setCorreoRecupero] = useState('');
   const [mensajeRecupero, setMensajeRecupero] = useState('');
@@ -57,29 +62,62 @@ const Login = () => {
     }
   };
 
+  // Errores de Firebase que corresponden a un campo puntual
+  const campoDeErrorAuth = (codigo) => {
+    if (codigo === 'auth/email-already-in-use' || codigo === 'auth/invalid-email') return 'correo';
+    if (codigo === 'auth/weak-password') return 'contrasena';
+    return '';
+  };
+
+  const marcarError = (campo, texto) => {
+    setMensaje('');
+    setErrorCampo({ campo, texto });
+  };
+
+  const limpiarError = (campo) => {
+    setErrorCampo((actual) => (actual.campo === campo ? { campo: '', texto: '' } : actual));
+  };
+
+  const errorDe = (campo) => (errorCampo.campo === campo ? errorCampo.texto : '');
+
+  const claseCaja = (campo) => (errorDe(campo) ? 'caja-texto caja-texto-error' : 'caja-texto');
+
+  const avisoCampo = (campo) => (
+    errorDe(campo) ? <p className="campo-error" role="alert">{errorDe(campo)}</p> : null
+  );
+
   const functauth = async (e) => {
     e.preventDefault();
+    setErrorCampo({ campo: '', texto: '' });
     const correoIngresado = correo.trim();
     const contraseña = contrasena;
     const nombreIngresado = nombre.trim();
     const dniIngresado = String(dni || '').replace(/\D/g, '');
     const celularIngresado = celular;
 
-    if (!correoIngresado || !contraseña) {
-      setMensaje('Completá correo y contraseña.');
+    if (!correoIngresado) {
+      marcarError('correo', 'Escribí tu correo.');
+      return;
+    }
+    if (!contraseña) {
+      marcarError('contrasena', 'Escribí tu contraseña.');
       return;
     }
     if (registrando) {
       if (!nombreIngresado || nombreIngresado.length < 3) {
-        setMensaje('Escribí tu nombre y apellido.');
+        marcarError('nombre', 'Escribí tu nombre y apellido.');
         return;
       }
       if (!dniValido(dniIngresado)) {
-        setMensaje('El DNI debe tener 7 u 8 números.');
+        marcarError('dni', 'El DNI debe tener 7 u 8 números.');
         return;
       }
       if (!celularValido(celularIngresado)) {
-        setMensaje('Escribí un celular válido.');
+        marcarError('celular', 'Escribí un celular válido.');
+        return;
+      }
+      if (!municipioTenantId) {
+        marcarError('municipio', 'Elegí tu municipio o comuna.');
         return;
       }
     }
@@ -88,6 +126,22 @@ const Login = () => {
     setMensaje('');
     try {
       if (registrando) {
+        // Revisar el DNI antes de crear la cuenta en Firebase: si ya lo usa otra
+        // cuenta, el aviso se ve acá y no queda una cuenta a medias.
+        try {
+          await axios.get(
+            `http://localhost:5001/api/usuarios/dni-disponible/${dniIngresado}`,
+            { params: { email: correoIngresado } }
+          );
+        } catch (errDni) {
+          const estado = errDni.response?.status;
+          if (estado === 409 || estado === 400) {
+            marcarError('dni', errDni.response.data?.message || 'Revisá el DNI.');
+            return;
+          }
+          // Otro error (backend caído, etc.): no bloquear; el DNI se vuelve a
+          // controlar al guardar los datos.
+        }
         await createUserWithEmailAndPassword(auth, correoIngresado, contraseña);
         try {
           await guardarCuenta({
@@ -95,6 +149,7 @@ const Login = () => {
             nombre: nombreIngresado,
             dni: dniIngresado,
             telefono: celularIngresado.trim(),
+            municipioTenantId,
             proveedor: 'correo',
           });
         } catch (errGuardar) {
@@ -107,6 +162,7 @@ const Login = () => {
             setNombre('');
             setDni('');
             setCelular('');
+            setMunicipioTenantId('');
             return;
           }
         }
@@ -116,6 +172,7 @@ const Login = () => {
         setNombre('');
         setDni('');
         setCelular('');
+        setMunicipioTenantId('');
       } else {
         await signInWithEmailAndPassword(auth, correoIngresado, contraseña);
         // No bloquear el ingreso si el backend no responde
@@ -124,7 +181,12 @@ const Login = () => {
       }
     } catch (error) {
       console.error('Error de autenticación:', error);
-      setMensaje(mensajeErrorAuth(error, registrando));
+      const campo = campoDeErrorAuth(error?.code);
+      if (campo) {
+        marcarError(campo, mensajeErrorAuth(error, registrando));
+      } else {
+        setMensaje(mensajeErrorAuth(error, registrando));
+      }
     } finally {
       setEnviando(false);
     }
@@ -149,22 +211,15 @@ const Login = () => {
     }
     setEnviandoRecupero(true);
     try {
-      let proveedor = '';
-      try {
-        const cuenta = await axios.get(
-          `http://localhost:5001/api/usuarios/correo/${encodeURIComponent(correo)}`
-        );
-        proveedor = cuenta.data.proveedor;
-      } catch (errorCuenta) {
-        if (errorCuenta.response?.status !== 404) throw errorCuenta;
-      }
+      // Si el correo no tiene cuenta, se corta acá (el 404 cae en el catch de abajo):
+      // no se manda el correo ni se crea un usuario.
+      const cuenta = await axios.get(
+        `http://localhost:5001/api/usuarios/correo/${encodeURIComponent(correo)}`
+      );
       await sendPasswordResetEmail(auth, correo);
-      if (!proveedor) {
-        await guardarCuenta({ email: correo, proveedor: 'google' }).catch(() => {});
-      }
       setMensajeRecupero(
-        proveedor === 'google' || !proveedor
-          ? 'Si la cuenta entró con Google, este correo sirve para crear una contraseña de CiudadAr. Revisá también el spam.'
+        cuenta.data.proveedor === 'google'
+          ? 'Tu cuenta entra con Google: este correo sirve para crear también una contraseña de CiudadAr. Revisá también el spam.'
           : 'Te enviamos un correo para restablecer la contraseña. Revisá también el spam.'
       );
     } catch (error) {
@@ -215,10 +270,25 @@ const Login = () => {
 
   useEffect(() => {
     setMensaje('');
+    setErrorCampo({ campo: '', texto: '' });
     setCorreo('');
     setContrasena('');
     setCelular('');
+    setMunicipioTenantId('');
   }, [registrando]);
+
+  useEffect(() => {
+    if (!registrando || municipios.length) return undefined;
+    let cancelado = false;
+    axios.get('http://localhost:5001/api/usuarios/municipios')
+      .then((res) => {
+        if (!cancelado) setMunicipios(res.data?.items || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [registrando, municipios.length]);
 
   return (
     <div className="pantalla-acceso">
@@ -229,7 +299,7 @@ const Login = () => {
                 <>
                   <h2 className="verificacion-titulo">Crear cuenta</h2>
                   <p className="verificacion-texto">
-                    Correo, contraseña, nombre y apellido, DNI y celular.
+                    Correo, contraseña, nombre y apellido, DNI, celular y municipio.
                     El DNI evita cuentas duplicadas y spam.
                   </p>
                 </>
@@ -238,58 +308,84 @@ const Login = () => {
                 <input
                   type="email"
                   placeholder="Correo electrónico"
-                  className="caja-texto"
+                  className={claseCaja('correo')}
+                  aria-invalid={!!errorDe('correo')}
                   name="email"
                   autoComplete="username"
                   value={correo}
-                  onChange={(event) => setCorreo(event.target.value)}
+                  onChange={(event) => { setCorreo(event.target.value); limpiarError('correo'); }}
                   required
                 />
+                {avisoCampo('correo')}
                 <input
                   type="password"
                   placeholder="Contraseña"
-                  className="caja-texto"
+                  className={claseCaja('contrasena')}
+                  aria-invalid={!!errorDe('contrasena')}
                   name="password"
                   autoComplete={registrando ? 'new-password' : 'current-password'}
                   value={contrasena}
-                  onChange={(event) => setContrasena(event.target.value)}
+                  onChange={(event) => { setContrasena(event.target.value); limpiarError('contrasena'); }}
                   required
                   minLength={registrando ? 6 : undefined}
                 />
+                {avisoCampo('contrasena')}
                 {registrando && (
                   <>
                     <input
                       type="text"
                       placeholder="Nombre y apellido"
-                      className="caja-texto"
+                      className={claseCaja('nombre')}
+                      aria-invalid={!!errorDe('nombre')}
                       name="name"
                       autoComplete="name"
                       value={nombre}
-                      onChange={(event) => setNombre(event.target.value)}
+                      onChange={(event) => { setNombre(event.target.value); limpiarError('nombre'); }}
                       required
                     />
+                    {avisoCampo('nombre')}
                     <input
                       type="text"
                       placeholder="DNI (solo números)"
-                      className="caja-texto"
+                      className={claseCaja('dni')}
+                      aria-invalid={!!errorDe('dni')}
                       name="dni"
                       autoComplete="off"
                       value={dni}
-                      onChange={(event) => setDni(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                      onChange={(event) => {
+                        setDni(event.target.value.replace(/\D/g, '').slice(0, 8));
+                        limpiarError('dni');
+                      }}
                       inputMode="numeric"
                       required
                     />
+                    {avisoCampo('dni')}
                     <input
                       type="tel"
                       placeholder="Celular"
-                      className="caja-texto"
+                      className={claseCaja('celular')}
+                      aria-invalid={!!errorDe('celular')}
                       name="tel"
                       autoComplete="tel"
                       value={celular}
-                      onChange={(event) => setCelular(event.target.value)}
+                      onChange={(event) => { setCelular(event.target.value); limpiarError('celular'); }}
                       inputMode="numeric"
                       required
                     />
+                    {avisoCampo('celular')}
+                    <div className={`completar-municipio${errorDe('municipio') ? ' completar-municipio-error' : ''}`}>
+                      <SelectMunicipio
+                        value={municipioTenantId}
+                        onChange={(valor) => { setMunicipioTenantId(valor); limpiarError('municipio'); }}
+                        options={municipios}
+                        placeholder="Buscar municipio o comuna…"
+                        emptyLabel="Tu municipio o comuna…"
+                        allowEmpty={false}
+                        required
+                        ariaLabel="Municipio o comuna"
+                      />
+                    </div>
+                    {avisoCampo('municipio')}
                   </>
                 )}
                 <button className="btnform" type="submit" disabled={enviando}>
@@ -313,7 +409,9 @@ const Login = () => {
                 {registrando ? 'Registrarse con Google' : 'Iniciar sesión con Google'}
               </button>
               <h4 className='textbtnform2'>{registrando ? "¿Ya tienes cuenta?" : "¿No tienes cuenta?"}<button className='btnform2' onClick={() => setRegistrando(!registrando)}>{registrando ? "Iniciar sesión" : "Registrarse"}</button></h4>
-              {mensaje && <p className="mensaje">{mensaje}</p>}
+              {mensaje && (
+                <p className={mensaje.startsWith('¡') ? 'mensaje' : 'mensaje mensaje-error'}>{mensaje}</p>
+              )}
             </div>
       </div>
       {mostrarRecupero && (

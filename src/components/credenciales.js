@@ -1,5 +1,6 @@
 // Import the functions you need from the SDKs you need
 import { initializeApp } from "firebase/app";
+import { getAuth } from "firebase/auth";
 // TODO: Add SDKs for Firebase products that you want to use
 // https://firebase.google.com/docs/web/setup#available-libraries
 
@@ -15,4 +16,7 @@ const firebaseConfig = {
 
 // Initialize Firebase
 const appfirebase = initializeApp(firebaseConfig);
+
+// Correos de Firebase (confirmación y recuperación de contraseña) y ventana de Google en español
+getAuth(appfirebase).languageCode = "es";
 export default appfirebase;

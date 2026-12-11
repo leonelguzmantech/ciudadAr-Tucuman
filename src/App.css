@@ -8141,3 +8141,23 @@ body{
     align-items: flex-start;
   }
 }
+
+/* Registro / login: error de un campo puntual */
+.caja-texto.caja-texto-error {
+  border-color: #d93025;
+  background-color: #fdf2f1;
+}
+.campo-error {
+  color: #c5221f;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  margin: -14px 0 16px 16px;
+}
+.completar-municipio-error .select-municipio-trigger {
+  border-color: #d93025;
+}
+.mensaje-error {
+  color: #c5221f;
+  font-weight: 600;
+}

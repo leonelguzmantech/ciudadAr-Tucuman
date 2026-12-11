@@ -1,3 +1,4 @@
+import axios from 'axios';
 import React, { useEffect, useState } from 'react';
 import { getAuth, signOut } from 'firebase/auth';
 import appFirebase from './credenciales';
@@ -112,6 +113,21 @@ const Barra = ({
       return;
     }
     setNombrePerfil(usuario.displayName || usuario.email || '');
+    // El nombre "oficial" es el que cargó en Completá tu identidad (backend);
+    // Firebase solo tiene nombre en cuentas de Google.
+    let cancelado = false;
+    if (usuario.email) {
+      axios.get('http://localhost:5001/api/usuarios/me', {
+        headers: { 'x-user-id': usuario.email },
+      })
+        .then((res) => {
+          if (!cancelado && res.data?.nombre) setNombrePerfil(res.data.nombre);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelado = true;
+    };
   }, [usuario]);
 
   const cerrarSesion = () => {
@@ -247,7 +263,7 @@ const Barra = ({
             </button>
           )}
           <p className="barra-usuario">{nombre}</p>
-          {usuario.displayName && usuario.email && (
+          {usuario.email && nombre !== usuario.email && (
             <p className="barra-correo">{usuario.email}</p>
           )}
           <div className="sidebar-pie-acciones">

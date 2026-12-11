@@ -15,6 +15,8 @@
  *   npm run seed:completo:smt-talitas
  */
 require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
 const zlib = require('zlib');
 const mongoose = require('mongoose');
 const Marker = require('../models/marker');
@@ -24,10 +26,10 @@ const { findJurisdictionForPoint } = require('../utils/jurisdictions');
 
 const MARCA = 'SEED-COMPLETO';
 const VECINOS = [
-  'vecino.demo.1@ciudadar.test',
-  'vecino.demo.2@ciudadar.test',
-  'vecino.demo.3@ciudadar.test',
-];
+  'leodkno55@gmail.com',
+  'refrigeraciondalebesa@gmail.com',
+  'Candezairaaxelpia@gmail.com',
+].map((correo) => correo.trim().toLowerCase());
 const ADMIN_LOCAL = 'admin.demo@ciudadar.test';
 const OPERARIO = 'operario.demo@ciudadar.test';
 
@@ -102,6 +104,78 @@ const foto = (tono = 'rojo') => ({
   data: pngSolido(COLORES[tono] || COLORES.rojo),
   contentType: 'image/png',
 });
+
+/**
+ * Fotos reales por categoría (opcional). Carpeta: backend/scripts/fotos-semilla/
+ *   reparaciones/  familias/  cosas_perdidas/  perros_gatos/
+ *   perros_gatos/abandonado/  perros_gatos/perdido/  perros_gatos/adopcion/   (opcionales)
+ *   resolucion/   → fotos de "cómo quedó" (cierres y resoluciones)
+ * Se usa la carpeta más específica que tenga fotos; si no hay ninguna, queda el color liso.
+ * Las fotos de una carpeta se reparten en orden, así casos distintos tienen fotos distintas.
+ */
+const CARPETA_FOTOS = path.join(__dirname, 'fotos-semilla');
+const TIPOS_FOTO = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+};
+const MAX_FOTO_BYTES = 2 * 1024 * 1024;
+const cacheFotos = new Map();
+const turnoFotos = new Map();
+
+const fotosDeCarpeta = (relativa) => {
+  if (cacheFotos.has(relativa)) return cacheFotos.get(relativa);
+  const dir = path.join(CARPETA_FOTOS, relativa);
+  let lista = [];
+  try {
+    lista = fs.readdirSync(dir)
+      .filter((nombre) => TIPOS_FOTO[path.extname(nombre).toLowerCase()])
+      .sort()
+      .map((nombre) => path.join(dir, nombre))
+      .filter((archivo) => {
+        const { size } = fs.statSync(archivo);
+        if (size > MAX_FOTO_BYTES) {
+          console.warn(`  Foto omitida (pesa más de 2 MB): ${path.relative(CARPETA_FOTOS, archivo)}`);
+          return false;
+        }
+        return true;
+      });
+  } catch {
+    lista = [];
+  }
+  cacheFotos.set(relativa, lista);
+  return lista;
+};
+
+/** Primera carpeta con fotos de la lista; si ninguna tiene, color liso. */
+const fotoReal = (carpetas, tono) => {
+  for (const relativa of carpetas.filter(Boolean)) {
+    const lista = fotosDeCarpeta(relativa);
+    if (!lista.length) continue;
+    const turno = turnoFotos.get(relativa) || 0;
+    turnoFotos.set(relativa, turno + 1);
+    const archivo = lista[turno % lista.length];
+    return {
+      data: fs.readFileSync(archivo),
+      contentType: TIPOS_FOTO[path.extname(archivo).toLowerCase()],
+    };
+  }
+  return foto(tono);
+};
+
+const subtipoCaso = (def) => def.animalTipo || def.perdidaTipo || def.familiasTipo || '';
+
+const fotoCaso = (def, tono) => fotoReal(
+  [subtipoCaso(def) && `${def.category}/${subtipoCaso(def)}`, def.category],
+  tono
+);
+
+const fotoResolucion = (def, tono) => fotoReal(
+  [`resolucion/${def.category}`, 'resolucion'],
+  tono
+);
 
 const diasAtras = (dias, horas = 0) => {
   const fecha = new Date();
@@ -200,7 +274,7 @@ const definirCasos = () => [
     status: 'pendiente_aprobacion',
     description: `${MARCA} Perdí mi billetera cerca de la peatonal.`,
     createdBy: VECINOS[1],
-    contacto: '3815551002',
+    contacto: telefonoDe(VECINOS[1]),
     tono: 'azul',
     dias: 0,
   },
@@ -211,7 +285,7 @@ const definirCasos = () => [
     status: 'pendiente_aprobacion',
     description: `${MARCA} Perro abandonado flaco, sin collar.`,
     createdBy: VECINOS[2],
-    contacto: '3815551003',
+    contacto: telefonoDe(VECINOS[2]),
     tono: 'amarillo',
     dias: 1,
   },
@@ -369,7 +443,7 @@ const definirCasos = () => [
     status: 'pendiente',
     description: `${MARCA} Gato atigrado perdido, collar rojo.`,
     createdBy: VECINOS[1],
-    contacto: '3815551002',
+    contacto: telefonoDe(VECINOS[1]),
     aprobadoAt: diasAtras(2),
     nuevoParaAdmin: true,
     tono: 'amarillo',
@@ -384,7 +458,7 @@ const definirCasos = () => [
     status: 'pendiente',
     description: `${MARCA} Cachorro en adopción, dócil y vacunado.`,
     createdBy: VECINOS[0],
-    contacto: '3815551001',
+    contacto: telefonoDe(VECINOS[0]),
     aprobadoAt: diasAtras(1),
     tono: 'verde',
     dias: 1,
@@ -398,7 +472,7 @@ const definirCasos = () => [
     status: 'pendiente',
     description: `${MARCA} Perro abandonado — sin avisar oficina (Reportes).`,
     createdBy: VECINOS[1],
-    contacto: '3815551002',
+    contacto: telefonoDe(VECINOS[1]),
     aprobadoAt: diasAtras(1),
     nuevoParaAdmin: true,
     tono: 'amarillo',
@@ -413,7 +487,7 @@ const definirCasos = () => [
     status: 'pendiente',
     description: `${MARCA} Gato abandonado — oficina avisada (Animales nuevo).`,
     createdBy: VECINOS[2],
-    contacto: '3815551003',
+    contacto: telefonoDe(VECINOS[2]),
     aprobadoAt: diasAtras(3),
     avisadoAt: diasAtras(1),
     nuevoParaAdmin: false,
@@ -430,7 +504,7 @@ const definirCasos = () => [
     status: 'en_proceso',
     description: `${MARCA} Perro flaco — Animales ya visto.`,
     createdBy: VECINOS[0],
-    contacto: '3815551001',
+    contacto: telefonoDe(VECINOS[0]),
     aprobadoAt: diasAtras(6),
     avisadoAt: diasAtras(4),
     nuevoParaAdmin: false,
@@ -503,11 +577,11 @@ const definirCasos = () => [
     status: 'pendiente',
     description: `${MARCA} Encontré llaves en la plaza — chat abierto.`,
     createdBy: VECINOS[0],
-    contacto: '3815551001',
+    contacto: telefonoDe(VECINOS[0]),
     aprobadoAt: diasAtras(3),
     nuevoParaAdmin: true,
     claims: [
-      { userId: VECINOS[1], nombre: 'Bruno Demo', createdAt: diasAtras(2) },
+      { userId: VECINOS[1], nombre: nombreDe(VECINOS[1]), createdAt: diasAtras(2) },
     ],
     chatAbiertoPor: [VECINOS[0], VECINOS[1]],
     conChat: true,
@@ -524,10 +598,10 @@ const definirCasos = () => [
     status: 'pendiente',
     description: `${MARCA} Perdí DNI — ambas partes confirmaron.`,
     createdBy: VECINOS[2],
-    contacto: '3815551003',
+    contacto: telefonoDe(VECINOS[2]),
     aprobadoAt: diasAtras(6),
     claims: [
-      { userId: VECINOS[1], nombre: 'Bruno Demo', createdAt: diasAtras(5) },
+      { userId: VECINOS[1], nombre: nombreDe(VECINOS[1]), createdAt: diasAtras(5) },
     ],
     chatAbiertoPor: [VECINOS[2], VECINOS[1]],
     confirmacionesPerdida: [
@@ -602,15 +676,45 @@ const definirCasos = () => [
   },
 ];
 
-async function asegurarUsuarios() {
-  for (const usuario of USUARIOS) {
-    await Usuario.findOneAndUpdate(
-      { email: usuario.email },
-      { $set: usuario },
-      { upsert: true, new: true }
-    );
+// Nombre y celular reales de cada cuenta (se llenan en asegurarUsuarios)
+const NOMBRES = {};
+const TELEFONOS = {};
+const nombreDe = (correo) => NOMBRES[correo] || correo;
+const telefonoDe = (correo) => TELEFONOS[correo] || '';
+
+const correoValido = (correo) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo);
+
+/** Un DNI demo libre (si el de la lista ya lo usa otra cuenta, prueba el siguiente). */
+async function dniLibre(dni, email) {
+  let candidato = Number(dni);
+  // eslint-disable-next-line no-await-in-loop
+  while (await Usuario.exists({ dni: String(candidato), email: { $ne: email } })) {
+    candidato += 1;
   }
-  console.log(`Usuarios demo: ${USUARIOS.length}`);
+  return String(candidato);
+}
+
+/**
+ * Cuentas que YA existen (personas reales): no se les toca ningún dato.
+ * Cuentas nuevas: se crean con los datos demo de USUARIOS.
+ */
+async function asegurarUsuarios() {
+  for (const datos of USUARIOS) {
+    const email = datos.email.trim().toLowerCase();
+    const existente = await Usuario.findOne({ email });
+    if (existente) {
+      console.log(`  ${email}: ya existe → se mantienen sus datos (${existente.nombre || 'sin nombre'})`);
+      NOMBRES[email] = existente.nombre || datos.nombre;
+      TELEFONOS[email] = existente.telefono || datos.telefono;
+      continue;
+    }
+    const dni = await dniLibre(datos.dni, email);
+    await Usuario.create({ ...datos, email, dni });
+    console.log(`  ${email}: cuenta nueva (${datos.nombre}, DNI ${dni})`);
+    NOMBRES[email] = datos.nombre;
+    TELEFONOS[email] = datos.telefono;
+  }
+  console.log(`Usuarios: ${USUARIOS.length}`);
 }
 
 async function crearCaso(def, caseId) {
@@ -623,7 +727,7 @@ async function crearCaso(def, caseId) {
     province = j.province;
   }
 
-  const img = foto(def.tono || 'rojo');
+  const img = fotoCaso(def, def.tono || 'rojo');
   const doc = {
     tenant,
     province,
@@ -672,7 +776,7 @@ async function crearCaso(def, caseId) {
     chatAbiertoPor: def.chatAbiertoPor || [],
     confirmacionesPerdida: def.confirmacionesPerdida || [],
     confirmations: (def.confirmations || []).map((c) => {
-      const cImg = foto(c.tono || 'gris');
+      const cImg = fotoCaso(def, c.tono || 'gris');
       return {
         userId: c.userId,
         description: c.description || '',
@@ -688,10 +792,10 @@ async function crearCaso(def, caseId) {
   };
 
   if (def.tonoResolucion || def.resolutionDescription) {
-    doc.resolutionImage = foto(def.tonoResolucion || 'verde');
+    doc.resolutionImage = fotoResolucion(def, def.tonoResolucion || 'verde');
   }
   if (def.respuestaDatosAt || def.respuestaDatosMensaje) {
-    doc.respuestaDatosImage = foto(def.tonoRespuesta || def.tono || 'azul');
+    doc.respuestaDatosImage = fotoCaso(def, def.tonoRespuesta || def.tono || 'azul');
   }
 
   const marker = await Marker.create(doc);
@@ -718,21 +822,21 @@ async function crearCaso(def, caseId) {
       {
         markerId: marker._id,
         userId: VECINOS[0],
-        nombre: 'Ana Demo',
+        nombre: nombreDe(VECINOS[0]),
         texto: 'Hola, encontré las llaves en un banco de la plaza.',
       },
       {
         markerId: marker._id,
         userId: VECINOS[1],
-        nombre: 'Bruno Demo',
+        nombre: nombreDe(VECINOS[1]),
         texto: '¡Son mías! ¿Podemos coincidir esta tarde?',
       },
       {
         markerId: marker._id,
         userId: VECINOS[0],
-        nombre: 'Ana Demo',
+        nombre: nombreDe(VECINOS[0]),
         texto: 'Dale, te espero a las 18 hs en la entrada.',
-        image: foto('azul'),
+        image: fotoReal(['cosas_perdidas/encontre', 'cosas_perdidas'], 'azul'),
         tieneImagen: true,
       },
     ]);
@@ -783,6 +887,13 @@ async function run() {
   const soloSmtTalitas = process.argv.includes('--solo-smt-talitas');
   if (!process.env.MONGODB_URI) {
     console.error('Falta MONGODB_URI en .env');
+    process.exit(1);
+  }
+
+  const invalidos = USUARIOS.map((u) => u.email).filter((correo) => !correoValido(correo));
+  if (invalidos.length) {
+    console.error(`Correo(s) inválido(s) en el script: ${invalidos.join(', ')}`);
+    console.error('Corregilos en VECINOS (arriba de todo) y volvé a correrlo. No se cambió nada.');
     process.exit(1);
   }
 
