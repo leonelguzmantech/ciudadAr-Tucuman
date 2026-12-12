@@ -770,6 +770,40 @@ const coincideBusquedaRadar = (marker, consulta) => {
 
 const esCasoFamilia = (category) => category === 'familias' || category === 'persona';
 
+// Mis reportes: estados / tipos de cierre que existen en cada categoría
+const MIS_ESTADOS_ACTIVOS = [
+  { value: 'pendiente_aprobacion', label: 'En revisión' },
+  { value: 'pendiente', label: 'Publicado' },
+  { value: 'en_proceso', label: 'En atención' },
+  { value: 'pendiente_cierre', label: 'Cierre propuesto' }, // solo reparaciones (cuadrilla)
+];
+const MIS_TIPOS_CIERRE = [
+  { value: 'resuelto', label: 'Resuelto' },
+  { value: 'anulado', label: 'Anulado' },
+  { value: 'vencido', label: 'Vencido' },
+  { value: 'oficina', label: 'Oficina avisada' },
+];
+const MIS_ESTADOS_POR_CATEGORIA = {
+  reparaciones: ['pendiente_aprobacion', 'pendiente', 'en_proceso', 'pendiente_cierre'],
+  perros_gatos: ['pendiente_aprobacion', 'pendiente', 'en_proceso'],
+  familias: ['pendiente_aprobacion', 'pendiente', 'en_proceso'],
+  cosas_perdidas: ['pendiente_aprobacion', 'pendiente'],
+};
+const MIS_CIERRES_POR_CATEGORIA = {
+  reparaciones: ['resuelto', 'anulado'],
+  perros_gatos: ['resuelto', 'anulado', 'vencido'],
+  familias: ['anulado', 'oficina'],
+  cosas_perdidas: ['resuelto', 'anulado', 'vencido'],
+};
+const misOpcionesEstado = (categoria) => {
+  const ok = MIS_ESTADOS_POR_CATEGORIA[categoria];
+  return ok ? MIS_ESTADOS_ACTIVOS.filter((o) => ok.includes(o.value)) : MIS_ESTADOS_ACTIVOS;
+};
+const misOpcionesCierre = (categoria) => {
+  const ok = MIS_CIERRES_POR_CATEGORIA[categoria];
+  return ok ? MIS_TIPOS_CIERRE.filter((o) => ok.includes(o.value)) : MIS_TIPOS_CIERRE;
+};
+
 const tipoDeFamilia = (marker) => {
   if (!marker) return '';
   if (marker.category === 'persona') return 'calle';
@@ -3962,7 +3996,10 @@ const stopTouchPropagation = (event) => {
     try {
       const activo = await buscar();
       if (activo) return activo;
-      return await buscar({ eliminados: '1' });
+      const cerrado = await buscar({ eliminados: '1' });
+      if (cerrado) return cerrado;
+      // Quien reclamó una cosa perdida no es el dueño: buscar en sus perdidas cerradas
+      return await buscar({ misPerdidas: '1', eliminados: '1' });
     } catch (error) {
       console.error('Error buscando caso del aviso:', error);
       return null;
@@ -4153,17 +4190,48 @@ const stopTouchPropagation = (event) => {
         return;
       }
       asegurarCasoEnMapa(caso);
+      const esDuenoDelCaso = String(caso.createdBy || '').trim().toLowerCase()
+        === String(userId || '').trim().toLowerCase();
+      if (casoEstaCerrado(caso) && !esDuenoDelCaso) {
+        // Quien reclamó/encontró: abrir la ficha con el historial del caso
+        setMostrarMisReportes(false);
+        irAMiReporte(caso);
+        return;
+      }
       if (casoEstaCerrado(caso)) {
+        // Dueño: Mis reportes → Registro mostrando solo este caso (buscador con el #caso)
+        const nroCaso = caso.caseId != null ? String(caso.caseId) : '';
+        // Filtros acordes al caso: categoría, tipo de cierre y período de la baja
+        const motivo = String(caso.motivoEliminacion || '').toLowerCase();
+        let tipoCierre = 'resuelto';
+        if (motivo.includes('oficina')) tipoCierre = 'oficina';
+        else if (motivo.includes('vencimiento')) tipoCierre = 'vencido';
+        else if (caso.status === 'rechazado') tipoCierre = 'anulado';
+        const fechaBaja = new Date(caso.eliminadoAt || caso.updatedAt || caso.createdAt || Date.now());
+        const diasBaja = (Date.now() - fechaBaja.getTime()) / 86400000;
+        let periodo = '';
+        if (diasBaja <= 7) periodo = '7';
+        else if (diasBaja <= 30) periodo = '30';
+        else if (diasBaja <= 90) periodo = '90';
+        const categoriaCaso = esCasoFamilia(caso.category) ? 'familias' : caso.category;
+        if (['reparaciones', 'perros_gatos', 'familias', 'cosas_perdidas'].includes(categoriaCaso)) {
+          setMisFiltroRegistroCategoria(categoriaCaso);
+        }
+        setMisFiltroRegistroTipo(tipoCierre);
+        setMisFiltroRegistroPeriodo(periodo);
+        setMisFiltroRegistroDesde('');
+        setMisFiltroRegistroHasta('');
+        setMisBusqueda(nroCaso);
+        setMisBusquedaDebounced(nroCaso);
         setMisReportesSeccion('registro');
         setMostrarMisReportes(true);
-        await cargarMisLista('registro', 1);
+        await cargarMisLista('registro', 1, { q: nroCaso });
         setMisReportesRegistro((prev) => (
           prev.some((m) => String(m._id) === String(caso._id))
-            ? prev
-            : [caso, ...prev]
+            ? prev.filter((m) => String(m._id) === String(caso._id))
+            : [caso]
         ));
         setIdRegistroDestacado(String(caso._id));
-        irAMiReporte(caso);
         window.setTimeout(() => {
           const nodo = document.querySelector(`[data-registro-id="${String(caso._id)}"]`);
           if (nodo) nodo.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -6713,6 +6781,11 @@ const renderOficinas = (tipo, jurisdiccion) => {
                 aria-selected={misReportesSeccion === 'activos'}
                 className={misReportesSeccion === 'activos' ? 'activo' : ''}
                 onClick={() => {
+                  if (misReportesSeccion !== 'activos') {
+                    // La búsqueda (p. ej. #caso de una notificación) no pasa a la otra pestaña
+                    setMisBusqueda('');
+                    setMisBusquedaDebounced('');
+                  }
                   setMisReportesSeccion('activos');
                   setMisPage(1);
                 }}
@@ -6725,6 +6798,11 @@ const renderOficinas = (tipo, jurisdiccion) => {
                 aria-selected={misReportesSeccion === 'registro'}
                 className={misReportesSeccion === 'registro' ? 'activo' : ''}
                 onClick={() => {
+                  if (misReportesSeccion !== 'registro') {
+                    // La búsqueda (p. ej. #caso de una notificación) no pasa a la otra pestaña
+                    setMisBusqueda('');
+                    setMisBusquedaDebounced('');
+                  }
                   setMisReportesSeccion('registro');
                   setMisPage(1);
                 }}
@@ -6738,15 +6816,19 @@ const renderOficinas = (tipo, jurisdiccion) => {
                 <div>
                   <h1>{misReportesSeccion === 'registro' ? 'Registro' : 'Activos'}</h1>
                   <p className="admin-dash-sub">
-                    {cargandoMisLista
-                      ? 'Cargando…'
-                      : (misReportesSeccion === 'registro'
-                        ? (misMeta.total
-                          ? `${misMeta.total} caso${misMeta.total === 1 ? '' : 's'} cerrados, anulados o vencidos`
-                          : 'Todavía no tenés casos en el registro')
-                        : (misMeta.total
-                          ? `${misMeta.total} caso${misMeta.total === 1 ? '' : 's'} activos`
-                          : 'No tenés reportes activos con esta cuenta'))}
+                    {(() => {
+                      if (cargandoMisLista) return 'Cargando…';
+                      const busquedaCaso = /^#?\d+$/.test(misBusqueda.trim());
+                      if (busquedaCaso) {
+                        return `Mostrando el caso #${misBusqueda.trim().replace(/^#/, '')} · borrá la búsqueda para ver todos`;
+                      }
+                      const n = Number(misMeta.total) || 0;
+                      if (!n) return 'Ningún caso coincide con estos filtros';
+                      const casos = n === 1 ? 'caso' : 'casos';
+                      return misReportesSeccion === 'registro'
+                        ? `${n} ${casos} en el registro con estos filtros`
+                        : `${n} ${casos} ${n === 1 ? 'activo' : 'activos'} con estos filtros`;
+                    })()}
                   </p>
                 </div>
                 <div className="admin-dash-filtros">
@@ -6768,10 +6850,15 @@ const renderOficinas = (tipo, jurisdiccion) => {
                         : misFiltroCategoria
                     }
                     onChange={(e) => {
+                      const cat = e.target.value;
                       if (misReportesSeccion === 'registro') {
-                        setMisFiltroRegistroCategoria(e.target.value);
+                        setMisFiltroRegistroCategoria(cat);
+                        const cierres = misOpcionesCierre(cat).map((o) => o.value);
+                        if (!cierres.includes(misFiltroRegistroTipo)) setMisFiltroRegistroTipo(cierres[0]);
                       } else {
-                        setMisFiltroCategoria(e.target.value);
+                        setMisFiltroCategoria(cat);
+                        const estados = misOpcionesEstado(cat).map((o) => o.value);
+                        if (!estados.includes(misFiltroEstado)) setMisFiltroEstado('pendiente');
                       }
                     }}
                     aria-label="Categoría"
@@ -6787,10 +6874,9 @@ const renderOficinas = (tipo, jurisdiccion) => {
                       onChange={(e) => setMisFiltroEstado(e.target.value)}
                       aria-label="Estado"
                     >
-                      <option value="pendiente_aprobacion">En revisión</option>
-                      <option value="pendiente">Publicado</option>
-                      <option value="en_proceso">En atención</option>
-                      <option value="pendiente_cierre">Cierre propuesto</option>
+                      {misOpcionesEstado(misFiltroCategoria).map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
                     </select>
                   ) : (
                     <>
@@ -6799,10 +6885,9 @@ const renderOficinas = (tipo, jurisdiccion) => {
                         onChange={(e) => setMisFiltroRegistroTipo(e.target.value)}
                         aria-label="Tipo de cierre"
                       >
-                        <option value="resuelto">Resuelto</option>
-                        <option value="anulado">Anulado</option>
-                        <option value="vencido">Vencido</option>
-                        <option value="oficina">Oficina avisada</option>
+                        {misOpcionesCierre(misFiltroRegistroCategoria).map((o) => (
+                          <option key={o.value} value={o.value}>{o.label}</option>
+                        ))}
                       </select>
                       <select
                         value={misFiltroRegistroPeriodo}
@@ -6864,8 +6949,8 @@ const renderOficinas = (tipo, jurisdiccion) => {
               ) : misReportes.length === 0 ? (
                 <p className="admin-dash-vacio">
                   {misReportesSeccion === 'registro'
-                    ? 'No hay casos en el registro con esos filtros.'
-                    : 'No hay casos activos con esos filtros.'}
+                    ? 'No hay casos en el registro con esos filtros. Probá con otra categoría, tipo de cierre o “Cualquier fecha”.'
+                    : 'No hay casos activos con esos filtros. Probá con otra categoría o estado.'}
                 </p>
               ) : (
                 <>

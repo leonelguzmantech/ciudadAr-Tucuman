@@ -11,6 +11,13 @@ import SuperEstadisticasPanel from './SuperEstadisticasPanel';
 const auth = getAuth(appFirebase);
 const API = 'http://localhost:5001';
 const SUPER_VISTA_KEY = 'ciudadar-super-seccion';
+const SIN_TENANT_CATEGORIAS = [
+  { id: 'reparaciones', label: 'Reparaciones' },
+  { id: 'perros_gatos', label: 'Perros y gatos' },
+  { id: 'familias', label: 'Familias' },
+  { id: 'cosas_perdidas', label: 'Cosas perdidas' },
+];
+
 const SECCIONES = new Set(['inicio', 'estadisticas', 'jurisdicciones', 'admins', 'cuadrillas', 'usuarios', 'sin_jurisdiccion']);
 
 const CATEGORY_LABEL = {
@@ -105,12 +112,15 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
   const [operarios, setOperarios] = useState([]);
   const [sinTenantItems, setSinTenantItems] = useState([]);
   const [sinTenantMeta, setSinTenantMeta] = useState({ total: 0, page: 1, hasMore: false });
+  const [sinTenantConteos, setSinTenantConteos] = useState({ porCategoria: {}, porEstado: {} });
+  const [filtroSinTenantCategoria, setFiltroSinTenantCategoria] = useState('reparaciones');
   const [asignacionLocal, setAsignacionLocal] = useState({});
   const [cargando, setCargando] = useState(true);
   const [aviso, setAviso] = useState('');
   const [accionando, setAccionando] = useState(false);
 
   const [filtroJurisQ, setFiltroJurisQ] = useState('');
+  const [filtroJurisId, setFiltroJurisId] = useState('');
   const [filtroJurisTipo, setFiltroJurisTipo] = useState('municipality');
   const [filtroJurisEstado, setFiltroJurisEstado] = useState('active');
   const [filtroSoloSinLimite, setFiltroSoloSinLimite] = useState(false);
@@ -126,7 +136,7 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
   const [pickerOperar, setPickerOperar] = useState(null); // { foco } | null
   const [municipioPicker, setMunicipioPicker] = useState('');
   const [busquedaPicker, setBusquedaPicker] = useState('');
-  const [filtroSinTenantEstado, setFiltroSinTenantEstado] = useState('todos'); // todos | por_aprobar | aprobados
+  const [filtroSinTenantEstado, setFiltroSinTenantEstado] = useState('por_aprobar'); // por_aprobar | aprobados
 
   const headers = useMemo(() => ({ 'x-user-id': userId }), [userId]);
 
@@ -188,18 +198,32 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
     setTenantsAsignacion(items);
   }, [headers]);
 
-  const cargarSinTenant = useCallback(async (page = 1, estado = filtroSinTenantEstado) => {
+  const cargarSinTenant = useCallback(async (
+    page = 1,
+    estado = filtroSinTenantEstado,
+    categoria = filtroSinTenantCategoria
+  ) => {
     const { data } = await axios.get(`${API}/api/super/sin-tenant`, {
       headers,
-      params: { page, limit: 20, estado },
+      params: { page, limit: 20, estado, category: categoria },
     });
+    const porCategoria = data.porCategoria || {};
+    setSinTenantConteos({ porCategoria, porEstado: data.porEstado || {} });
+    // Si la categoría elegida quedó vacía, saltar a la primera que tenga casos
+    if (!porCategoria[categoria]) {
+      const otra = SIN_TENANT_CATEGORIAS.find((c) => porCategoria[c.id] > 0);
+      if (otra && otra.id !== categoria) {
+        setFiltroSinTenantCategoria(otra.id);
+        return;
+      }
+    }
     setSinTenantItems(data.items || []);
     setSinTenantMeta({
       total: data.total || 0,
       page: data.page || page,
       hasMore: !!data.hasMore,
     });
-  }, [headers, filtroSinTenantEstado]);
+  }, [headers, filtroSinTenantEstado, filtroSinTenantCategoria]);
 
   const refrescar = useCallback(async () => {
     if (!userId) return;
@@ -261,7 +285,7 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
         if (!cancelado) setCargando(false);
       });
     return () => { cancelado = true; };
-  }, [seccion, filtroSinTenantEstado, userId, cargarSinTenant]);
+  }, [seccion, filtroSinTenantEstado, filtroSinTenantCategoria, userId, cargarSinTenant]);
 
   useEffect(() => {
     if (!pickerOperar || tenantsAsignacion.length) return;
@@ -412,6 +436,7 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
       if (Object.prototype.hasOwnProperty.call(opciones, 'q')) {
         setFiltroJurisQ(opciones.q);
       }
+      setFiltroJurisId('');
       setFiltroSoloSinLimite(!!opciones.soloSinLimite);
       setFiltroSoloConAdmins(!!opciones.soloConAdmins);
     } else {
@@ -422,7 +447,7 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
       setFiltroAdminQ(opciones.q);
     }
     if (id === 'sin_jurisdiccion' && Object.prototype.hasOwnProperty.call(opciones, 'sinTenantEstado')) {
-      setFiltroSinTenantEstado(opciones.sinTenantEstado || 'todos');
+      setFiltroSinTenantEstado(opciones.sinTenantEstado === 'aprobados' ? 'aprobados' : 'por_aprobar');
     }
     setSeccion(id);
   };
@@ -440,6 +465,29 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
     setPickerOperar({ foco: { ...(foco || {}) } });
   };
 
+  /** Recuadros "sin admin": operar directo el municipio (o elegir entre los que tienen carga). */
+  const operarSinAdmin = ({ soloPorAprobar = false } = {}) => {
+    const conCarga = ranking.filter((r) => r.sinAdmin && (soloPorAprobar ? r.porAprobar > 0 : r.carga > 0));
+    if (!conCarga.length) {
+      mostrarAviso(soloPorAprobar
+        ? 'No hay casos por aprobar en municipios sin admin'
+        : 'No hay casos en municipios sin admin');
+      return;
+    }
+    const seccionDe = (r) => (soloPorAprobar || r.porAprobar > 0 ? 'por_aprobar' : 'inicio');
+    if (conCarga.length === 1) {
+      operarCasos({ seccion: seccionDe(conCarga[0]), tenantId: conCarga[0].id });
+      return;
+    }
+    if (!tenantsAsignacion.length) cargarTenantsAsignacion().catch(() => {});
+    setMunicipioPicker('');
+    setBusquedaPicker('');
+    setPickerOperar({
+      foco: { seccion: soloPorAprobar ? 'por_aprobar' : 'inicio' },
+      soloIds: conCarga.map((r) => String(r.id)),
+    });
+  };
+
   const confirmarPickerOperar = (tenantIdForzado = '') => {
     const elegido = String(tenantIdForzado || municipioPicker || '').trim();
     if (!elegido) {
@@ -455,10 +503,19 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
 
   const jurisdiccionesVisibles = useMemo(() => {
     let lista = jurisdicciones;
+    if (filtroJurisId) lista = lista.filter((j) => String(j.id) === String(filtroJurisId));
     if (filtroSoloSinLimite) lista = lista.filter((j) => !j.hasBoundary);
     if (filtroSoloConAdmins) lista = lista.filter((j) => (j.adminCount || 0) > 0);
     return lista;
-  }, [jurisdicciones, filtroSoloSinLimite, filtroSoloConAdmins]);
+  }, [jurisdicciones, filtroJurisId, filtroSoloSinLimite, filtroSoloConAdmins]);
+
+  // Opciones del buscador de Jurisdicciones (las del tipo / estado elegidos)
+  const opcionesJurisFiltro = useMemo(
+    () => jurisdicciones
+      .map((j) => ({ id: String(j.id), name: j.name, typeLabel: j.typeLabel || '' }))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name))),
+    [jurisdicciones]
+  );
 
   const titulo = {
     inicio: 'Tablero global',
@@ -485,14 +542,18 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .trim();
-    if (!q) return tenantsParaSelect;
-    return tenantsParaSelect.filter((t) => {
+    const soloIds = pickerOperar?.soloIds;
+    const base = soloIds?.length
+      ? tenantsParaSelect.filter((t) => soloIds.includes(String(t.id)))
+      : tenantsParaSelect;
+    if (!q) return base;
+    return base.filter((t) => {
       const hay = `${t.name || ''} ${t.typeLabel || ''}`.toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '');
       return hay.includes(q);
     });
-  }, [tenantsParaSelect, busquedaPicker]);
+  }, [tenantsParaSelect, busquedaPicker, pickerOperar]);
 
   const operariosVisibles = useMemo(() => {
     const q = filtroOperarioQ.trim().toLowerCase();
@@ -690,7 +751,11 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
                   <button
                     type="button"
                     className={(stats.sinTenant || 0) > 0 ? 'admin-dash-stat-alerta' : ''}
-                    onClick={() => irSeccion('sin_jurisdiccion', { sinTenantEstado: 'todos' })}
+                    onClick={() => irSeccion('sin_jurisdiccion', {
+                      sinTenantEstado: (stats.sinTenantPorAprobar || 0) > 0 || !(stats.sinTenantAprobados > 0)
+                        ? 'por_aprobar'
+                        : 'aprobados',
+                    })}
                   >
                     <strong>{stats.sinTenant || 0}</strong>
                     <span>Sin jurisdicción</span>
@@ -709,18 +774,27 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
                     <button
                       type="button"
                       className="admin-dash-stat-alerta"
-                      onClick={() => irSeccion('estadisticas')}
+                      onClick={() => operarSinAdmin()}
+                      title="Operar los casos de los municipios sin admin"
                     >
                       <strong>{stats.casosSinAdmin || 0}</strong>
-                      <span>Casos en municipios sin admin</span>
+                      <span>Casos en municipios sin admin · tocá para resolverlos</span>
                     </button>
                     <button
                       type="button"
                       className={(stats.casosSinAdminPorAprobar || 0) > 0 ? 'admin-dash-stat-alerta' : ''}
-                      onClick={() => irSeccion('estadisticas')}
+                      onClick={() => operarSinAdmin({ soloPorAprobar: true })}
+                      disabled={!(stats.casosSinAdminPorAprobar > 0)}
+                      title={(stats.casosSinAdminPorAprobar || 0) > 0
+                        ? 'Ir a aprobarlos'
+                        : 'Ninguno de esos casos espera aprobación'}
                     >
                       <strong>{stats.casosSinAdminPorAprobar || 0}</strong>
-                      <span>De esos, por aprobar</span>
+                      <span>
+                        {(stats.casosSinAdminPorAprobar || 0) > 0
+                          ? 'De esos, esperan tu aprobación'
+                          : 'De esos, ninguno espera aprobación'}
+                      </span>
                     </button>
                   </div>
                 </section>
@@ -821,21 +895,37 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
                 </div>
               </header>
 
-              <div className="admin-dash-filtros" style={{ marginBottom: '1rem' }}>
-                {[
-                  { id: 'todos', label: 'Todos' },
-                  { id: 'por_aprobar', label: 'Por aprobar' },
-                  { id: 'aprobados', label: 'Ya aprobados' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className={`admin-dash-btn${filtroSinTenantEstado === f.id ? ' primario' : ''}`}
-                    onClick={() => setFiltroSinTenantEstado(f.id)}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+              <div className="admin-dash-filtros super-sin-tenant-filtros" style={{ marginBottom: '1rem' }}>
+                <div className="super-sin-tenant-estados" role="tablist" aria-label="Estado">
+                  {[
+                    { id: 'por_aprobar', label: 'Por aprobar' },
+                    { id: 'aprobados', label: 'Ya aprobados' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={filtroSinTenantEstado === f.id}
+                      className={`admin-dash-btn${filtroSinTenantEstado === f.id ? ' primario' : ''}`}
+                      onClick={() => setFiltroSinTenantEstado(f.id)}
+                    >
+                      {f.label}
+                      {' '}
+                      <span className="super-sin-tenant-conteo">{sinTenantConteos.porEstado?.[f.id] ?? 0}</span>
+                    </button>
+                  ))}
+                </div>
+                <select
+                  value={filtroSinTenantCategoria}
+                  onChange={(e) => setFiltroSinTenantCategoria(e.target.value)}
+                  aria-label="Categoría"
+                >
+                  {SIN_TENANT_CATEGORIAS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label} ({sinTenantConteos.porCategoria?.[c.id] ?? 0})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {cargando ? (
@@ -843,22 +933,19 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
               ) : sinTenantItems.length === 0 ? (
                 <p className="admin-dash-vacio">
                   {sinTenantMeta.total === 0
-                    ? (filtroSinTenantEstado === 'por_aprobar'
-                      ? 'No hay casos sin jurisdicción por aprobar.'
-                      : filtroSinTenantEstado === 'aprobados'
-                        ? 'No hay casos sin jurisdicción ya aprobados.'
-                        : 'No hay casos sin jurisdicción. Todo en orden.')
+                    ? (filtroSinTenantEstado === 'aprobados'
+                      ? 'No hay casos sin jurisdicción ya aprobados en esta categoría.'
+                      : 'No hay casos sin jurisdicción por aprobar en esta categoría.')
                     : 'No hay más casos en esta página.'}
                 </p>
               ) : (
                 <>
                   <p className="admin-dash-sub">
                     {sinTenantMeta.total} caso{sinTenantMeta.total === 1 ? '' : 's'} sin territorio
-                    {filtroSinTenantEstado === 'por_aprobar'
-                      ? ' · por aprobar'
-                      : filtroSinTenantEstado === 'aprobados'
-                        ? ' · ya aprobados'
-                        : ''}
+                    {filtroSinTenantEstado === 'aprobados' ? ' · ya aprobados' : ' · por aprobar'}
+                    {' · '}
+                    {(SIN_TENANT_CATEGORIAS.find((c) => c.id === filtroSinTenantCategoria) || {}).label}
+                    {' · del más antiguo al más nuevo'}
                   </p>
                   <ul className="super-lista">
                     {sinTenantItems.map((c) => (
@@ -957,17 +1044,22 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
               </header>
 
               <div className="admin-dash-filtros super-filtros">
-                <input
-                  type="search"
-                  placeholder="Buscar por nombre o slug…"
-                  value={filtroJurisQ}
-                  onChange={(e) => setFiltroJurisQ(e.target.value)}
-                  aria-label="Buscar jurisdicción"
+                <SelectMunicipio
+                  value={filtroJurisId}
+                  onChange={(id) => {
+                    setFiltroJurisQ('');
+                    setFiltroJurisId(id || '');
+                  }}
+                  options={opcionesJurisFiltro}
+                  emptyLabel="Todas las jurisdicciones"
+                  placeholder="Buscar municipio o comuna…"
+                  ariaLabel="Buscar jurisdicción"
                 />
                 <select
                   value={filtroJurisTipo}
                   onChange={(e) => {
                     setFiltroJurisTipo(e.target.value);
+                    setFiltroJurisId('');
                     setFiltroSoloSinLimite(false);
                     setFiltroSoloConAdmins(false);
                   }}
@@ -981,6 +1073,7 @@ const SuperDashboard = ({ userId, onOperarCasos, onSalirMapaVecino }) => {
                   value={filtroJurisEstado}
                   onChange={(e) => {
                     setFiltroJurisEstado(e.target.value);
+                    setFiltroJurisId('');
                     setFiltroSoloSinLimite(false);
                     setFiltroSoloConAdmins(false);
                   }}

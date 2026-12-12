@@ -24,7 +24,7 @@ const Usuario = require('../models/usuario');
 const ChatMensaje = require('../models/chatMensaje');
 const { findJurisdictionForPoint } = require('../utils/jurisdictions');
 
-const MARCA = 'SEED-COMPLETO';
+const MARCA = 'prueba';
 const VECINOS = [
   'leodkno55@gmail.com',
   'refrigeraciondalebesa@gmail.com',

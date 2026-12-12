@@ -85,10 +85,9 @@ const CompletarCelular = ({ correo, nombre: nombreInicial, proveedor, onListo })
             setMunicipioFijo(false);
           }
           setFotosYaCargadas(!!data.dniFotosCargadas);
-          setEsCompletarFaltante(!!(
-            data.nombre || data.dni || data.telefono || data.dniFotosCargadas
-            || data.municipioTenantId || data.municipioPendiente
-          ));
+          // Solo es "dato liberado" si el municipio lo liberó desde Soporte.
+          // Un vecino recién registrado ya trae nombre/DNI/celular del registro.
+          setEsCompletarFaltante(data.soporteEstado === 'reseteado');
         }
       } catch {
         /* alta nueva: formulario vacío */

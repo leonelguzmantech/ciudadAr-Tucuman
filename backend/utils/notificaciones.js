@@ -509,8 +509,26 @@ const avisarPartesCaso = async (marker, mensaje, tipo = 'estado', excluirUserId 
   return creadas;
 };
 
+// Al cerrar un caso: borrar los avisos de conversación (chat, reclamo, cerca)
+// para que a las partes solo les quede el aviso final de que pasó al registro.
+const TIPOS_AVISO_CONVERSACION = ['chat', 'reclamo', 'cerca'];
+const limpiarAvisosConversacion = async (markerId) => {
+  if (!markerId) return 0;
+  try {
+    const r = await Notificacion.deleteMany({
+      markerId,
+      tipo: { $in: TIPOS_AVISO_CONVERSACION },
+    });
+    return r.deletedCount || 0;
+  } catch (error) {
+    console.error('No se pudieron limpiar avisos del caso:', error.message);
+    return 0;
+  }
+};
+
 module.exports = {
   crearNotificacion,
+  limpiarAvisosConversacion,
   avisarCambioEstado,
   avisarRechazo,
   avisarOficina,

@@ -1,5 +1,6 @@
 // backend/routes/markerRoutes.js
 const express = require('express');
+const mongoose = require('mongoose');
 const multer = require('multer');
 const Marker = require('../models/marker');
 const ChatMensaje = require('../models/chatMensaje');
@@ -22,6 +23,7 @@ const {
   avisarOficina,
   avisarRechazo,
   crearNotificacion,
+  limpiarAvisosConversacion,
   avisarAdminsPorAprobar,
   avisarAdminsCasoAprobado,
   avisarVecinosCercanos,
@@ -60,7 +62,7 @@ const CATEGORY_VALUES = ['familias', 'persona', 'perros_gatos', 'reparaciones', 
 const FAMILIAS_TIPOS = ['violencia', 'hijos', 'calle'];
 const ANIMAL_TIPOS = ['abandonado', 'perdido', 'adopcion'];
 const PERDIDA_TIPOS = ['perdi', 'encontre'];
-const LIMITE_REPORTES_POR_DIA = 5;
+const LIMITE_REPORTES_POR_DIA = 20;
 const MS_UN_DIA = 24 * 60 * 60 * 1000;
 const LIMITE_MAPA_DEFAULT = 100;
 const LIMITE_ADMIN_DEFAULT = 20;
@@ -1129,6 +1131,7 @@ router.delete('/:id', async (req, res) => {
     }
     await existingMarker.save();
     await existingMarker.populate('tenant', JURISDICTION_FIELDS);
+    await limpiarAvisosConversacion(existingMarker._id);
 
     try {
       if (esAdminDelCaso && markerOwner !== requester && markerOwner !== 'anonimo') {
@@ -1750,6 +1753,7 @@ router.patch('/admin/:id/status', requireStaff, async (req, res) => {
       marker.cierrePropuestoAt = null;
       await marker.save();
       await marker.populate('tenant', JURISDICTION_FIELDS);
+      await limpiarAvisosConversacion(marker._id);
       const caso = marker.caseId ? `#${marker.caseId}` : '';
       await avisarPartesCaso(
         marker,
@@ -2435,6 +2439,7 @@ router.patch('/admin/:id/rechazar', requireJurisdictionAdmin, async (req, res) =
     marker.nuevoParaAdmin = false;
     await marker.save();
     await marker.populate('tenant', JURISDICTION_FIELDS);
+    await limpiarAvisosConversacion(marker._id);
     try {
       await avisarRechazo(marker, motivo, { eraPorAprobar });
     } catch (errorNotif) {
@@ -2741,6 +2746,7 @@ router.patch('/:id/resolver-perdida', async (req, res) => {
 
     await marker.save();
     await marker.populate('tenant', JURISDICTION_FIELDS);
+    await limpiarAvisosConversacion(marker._id);
 
     await avisarPartesCaso(
       marker,

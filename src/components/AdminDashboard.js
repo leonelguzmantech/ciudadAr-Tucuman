@@ -593,6 +593,7 @@ const AdminDashboard = ({ userId, onSalirMapaVecino, onVolverSuper }) => {
   const [roleInfo, setRoleInfo] = useState({ role: '', jurisdictions: [] });
   const [casoDetalle, setCasoDetalle] = useState(null);
   const [verResolucion, setVerResolucion] = useState(false);
+  const [fotoCierreCuadrilla, setFotoCierreCuadrilla] = useState(null);
   const [dialogo, setDialogo] = useState(null); // { tipo, marker }
   const [dialogoTexto, setDialogoTexto] = useState('');
   const [dialogoError, setDialogoError] = useState('');
@@ -1324,7 +1325,9 @@ const AdminDashboard = ({ userId, onSalirMapaVecino, onVolverSuper }) => {
     if (!m) return false;
     if (m.category === 'cosas_perdidas') return false;
     if (m.category === 'reparaciones') return false;
-    if (m.category === 'perros_gatos') return false;
+    // Perro abandonado sin oficina avisada: está en la cola de Reportes; se puede omitir
+    // si justo no se puede llamar a la oficina (al avisarla sale solo de omitidos).
+    if (m.category === 'perros_gatos') return m.animalTipo === 'abandonado' && !m.avisadoAt;
     return true;
   };
 
@@ -2534,24 +2537,46 @@ const AdminDashboard = ({ userId, onSalirMapaVecino, onVolverSuper }) => {
                     </div>
                   )}
                   {caso.status === 'pendiente_cierre' && (
-                    <div className="admin-dash-aviso-respuesta admin-dash-aviso-cierre">
-                      <p>
-                        <strong>La cuadrilla marcó el trabajo como terminado</strong>
-                        {caso.cierrePropuestoPor ? ` · ${caso.cierrePropuestoPor}` : ''}.
-                        {' '}Esperá tu OK para cerrar el caso.
-                      </p>
-                      {caso.resolutionDescription ? (
-                        <p>
-                          <strong>Qué hicieron:</strong>
-                          {' '}
-                          {caso.resolutionDescription}
-                        </p>
+                    <section className="admin-dash-cierre-propuesto" aria-label="Cierre propuesto por la cuadrilla">
+                      <header className="admin-dash-cierre-propuesto-cabecera">
+                        <span className="admin-dash-cierre-propuesto-etiqueta">Cierre propuesto</span>
+                        {caso.cierrePropuestoAt ? (
+                          <time dateTime={caso.cierrePropuestoAt}>{fechaTexto(caso.cierrePropuestoAt)}</time>
+                        ) : null}
+                      </header>
+                      <h3 className="admin-dash-cierre-propuesto-titulo">La cuadrilla terminó el trabajo</h3>
+                      {caso.cierrePropuestoPor ? (
+                        <p className="admin-dash-cierre-propuesto-meta">Enviado por {caso.cierrePropuestoPor}</p>
                       ) : null}
-                      <p>
-                        Si está bien, usá <strong>Confirmar cierre</strong> (pasa al Registro).
-                        Si falta algo, usá <strong>Reabrir · en proceso</strong>.
+                      <div className="admin-dash-cierre-propuesto-cuerpo">
+                        {caso.resolutionImageUrl ? (
+                          <button
+                            type="button"
+                            className="admin-dash-cierre-propuesto-foto"
+                            onClick={() => setFotoCierreCuadrilla({
+                              url: buildImageUrl(caso.resolutionImageUrl),
+                              caseId: caso.caseId,
+                              texto: caso.resolutionDescription || '',
+                            })}
+                            aria-label="Ver la foto del trabajo en grande"
+                          >
+                            <img src={buildImageUrl(caso.resolutionImageUrl)} alt="Foto del trabajo realizado" />
+                            <span>Ver foto</span>
+                          </button>
+                        ) : null}
+                        <div className="admin-dash-cierre-propuesto-texto">
+                          <span className="admin-dash-cierre-propuesto-subtitulo">Qué hicieron</span>
+                          <p>{caso.resolutionDescription || 'La cuadrilla no dejó descripción.'}</p>
+                          {!caso.resolutionImageUrl ? (
+                            <p className="admin-dash-cierre-propuesto-sinfoto">No adjuntaron foto.</p>
+                          ) : null}
+                        </div>
+                      </div>
+                      <p className="admin-dash-cierre-propuesto-ayuda">
+                        Si está bien, tocá <strong>Confirmar cierre</strong> y el caso pasa al Registro.
+                        Si falta algo, tocá <strong>Reabrir · en proceso</strong>.
                       </p>
-                    </div>
+                    </section>
                   )}
                   {caso.notaCuadrilla && (
                     <aside className="admin-dash-msg-admin admin-dash-msg-admin-enviado" role="status">
@@ -3313,6 +3338,29 @@ const AdminDashboard = ({ userId, onSalirMapaVecino, onVolverSuper }) => {
                   : 'No hay fotos de DNI para mostrar'}
               </p>
             )}
+          </div>
+        </div>
+      )}
+
+      {fotoCierreCuadrilla && (
+        <div
+          className="admin-dash-modal-fondo"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Foto del trabajo realizado"
+          onClick={() => setFotoCierreCuadrilla(null)}
+        >
+          <div className="admin-dash-modal admin-dash-modal-foto-grande" onClick={(e) => e.stopPropagation()}>
+            <div className="admin-dash-modal-cabecera">
+              <h2>Trabajo realizado{fotoCierreCuadrilla.caseId ? ` · Caso #${fotoCierreCuadrilla.caseId}` : ''}</h2>
+              <button type="button" className="admin-dash-btn" onClick={() => setFotoCierreCuadrilla(null)}>
+                Cerrar
+              </button>
+            </div>
+            <img className="admin-dash-modal-foto" src={fotoCierreCuadrilla.url} alt="Foto del trabajo realizado" />
+            {fotoCierreCuadrilla.texto ? (
+              <p className="admin-dash-modal-desc">{fotoCierreCuadrilla.texto}</p>
+            ) : null}
           </div>
         </div>
       )}

@@ -318,20 +318,47 @@ router.get('/sin-tenant', async (req, res) => {
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 50);
     const skip = (page - 1) * limit;
-    const estado = String(req.query.estado || 'todos').trim();
+    // Sin "todos": por aprobar (por defecto) o ya aprobados
+    const estado = String(req.query.estado || 'por_aprobar').trim();
     const extra = {};
-    if (estado === 'por_aprobar') {
-      extra.status = 'pendiente_aprobacion';
-    } else if (estado === 'aprobados') {
+    if (estado === 'aprobados') {
       extra.status = { $in: ['pendiente', 'en_proceso', 'pendiente_cierre'] };
+    } else {
+      extra.status = 'pendiente_aprobacion';
+    }
+    const CATEGORIAS = ['reparaciones', 'perros_gatos', 'familias', 'cosas_perdidas'];
+    const categoria = String(req.query.category || '').trim();
+    if (categoria === 'familias') {
+      extra.category = { $in: ['familias', 'persona'] };
+    } else if (CATEGORIAS.includes(categoria)) {
+      extra.category = categoria;
     }
     const filtro = await buildFiltroSinTenant(extra);
+    // Cantidades por estado y por categoría (para los contadores del filtro)
+    const { category: _cat, ...extraSinCategoria } = extra;
+    const filtroEstado = await buildFiltroSinTenant(extraSinCategoria);
+    const [porCategoriaRaw, porAprobarTotal, aprobadosTotal] = await Promise.all([
+      Marker.aggregate([
+        { $match: filtroEstado },
+        { $group: { _id: '$category', n: { $sum: 1 } } },
+      ]),
+      Marker.countDocuments(await buildFiltroSinTenant({ status: 'pendiente_aprobacion' })),
+      Marker.countDocuments(await buildFiltroSinTenant({
+        status: { $in: ['pendiente', 'en_proceso', 'pendiente_cierre'] },
+      })),
+    ]);
+    const porCategoria = { reparaciones: 0, perros_gatos: 0, familias: 0, cosas_perdidas: 0 };
+    porCategoriaRaw.forEach((r) => {
+      const k = r._id === 'persona' ? 'familias' : r._id;
+      if (k in porCategoria) porCategoria[k] += r.n;
+    });
 
     const [total, docs] = await Promise.all([
       Marker.countDocuments(filtro),
       Marker.find(filtro)
         .select('caseId status category description direccion lat lng createdAt createdBy objeto perdidaTipo')
-        .sort({ createdAt: -1 })
+        // Más antiguos primero (como la cola del admin): ninguno queda olvidado
+        .sort({ createdAt: 1 })
         .skip(skip)
         .limit(limit)
         .lean(),
@@ -354,6 +381,8 @@ router.get('/sin-tenant', async (req, res) => {
       total,
       page,
       hasMore: skip + docs.length < total,
+      porCategoria,
+      porEstado: { por_aprobar: porAprobarTotal, aprobados: aprobadosTotal },
     });
   } catch (error) {
     res.status(500).json({ message: error.message });

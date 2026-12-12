@@ -1,5 +1,5 @@
 const Marker = require('../models/marker');
-const { crearNotificacion } = require('./notificaciones');
+const { crearNotificacion, limpiarAvisosConversacion } = require('./notificaciones');
 
 const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
 const FIFTEEN_DAYS_MS = 15 * 24 * 60 * 60 * 1000;
@@ -62,6 +62,7 @@ const removeExpiredMarkers = async () => {
       }
     );
 
+    await limpiarAvisosConversacion(marker._id);
     const caso = marker.caseId ? `#${marker.caseId}` : '';
     const tipoAviso = marker.category === 'perros_gatos' ? 'animales' : 'cosas perdidas';
     await crearNotificacion({
